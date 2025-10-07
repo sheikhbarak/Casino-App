@@ -1,0 +1,377 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// User account management
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  balance   Int      @default(10000) // balance in cents
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // User profile information
+  username  String?  @unique
+  firstName String?
+  lastName  String?
+  dateOfBirth DateTime?
+  country   String?
+  
+  // Account status and verification
+  isActive  Boolean  @default(true)
+  isVerified Boolean @default(false)
+  lastLogin DateTime?
+  
+  // Role and permissions
+  role      UserRole @default(USER)
+  
+  // Gaming statistics
+  totalWagered    Int @default(0) // total amount wagered in cents
+  totalWon        Int @default(0) // total amount won in cents
+  gamesPlayed     Int @default(0) // total number of games played
+  
+  // Relationships
+  transactions    Transaction[]
+  gameHistories   GameHistory[]
+  slotGameHistories SlotGameHistory[]
+  diceGameHistories DiceGameHistory[]
+  crashGameHistories CrashGameHistory[]
+  adminActions    AdminAction[]
+  playerActivities PlayerActivity[]
+  userSessions    UserSession[]
+  riskEvents      RiskEvent[]
+  resolvedRiskEvents RiskEvent[] @relation("RiskEventResolver")
+  behaviorPatterns UserBehaviorPattern[]
+  chatMessages    ChatMessage[]
+  deletedChatMessages ChatMessage[] @relation("ChatMessageDeleter")
+  
+  @@map("users")
+}
+
+// Transaction history for deposits, withdrawals, and game outcomes
+model Transaction {
+  id          Int             @id @default(autoincrement())
+  userId      Int
+  type        TransactionType
+  amount      Int             // amount in cents (positive for credits, negative for debits)
+  balanceBefore Int           // balance before transaction
+  balanceAfter  Int           // balance after transaction
+  description String
+  reference   String?         // external reference (game ID, payment ID, etc.)
+  createdAt   DateTime        @default(now())
+  
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("transactions")
+}
+
+// General game history for all games
+model GameHistory {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  gameType    GameType
+  betAmount   Int      // bet amount in cents
+  winAmount   Int      // win amount in cents (0 if lost)
+  multiplier  Float    // win multiplier
+  isWin       Boolean
+  gameData    String   // JSON string containing game-specific data
+  createdAt   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("game_histories")
+}
+
+// Specific slot game history with detailed information
+model SlotGameHistory {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  betAmount     Int      // bet amount in cents
+  winAmount     Int      // win amount in cents
+  totalMultiplier Float  // total multiplier from all winning lines
+  isWin         Boolean
+  
+  // Slot-specific data
+  gridResult    String   // JSON string of the 3x3 grid result
+  winningLines  String   // JSON string of winning lines data
+  symbolsHit    String   // JSON string of symbols that appeared
+  
+  createdAt     DateTime @default(now())
+  
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("slot_game_histories")
+}
+
+// Specific dice game history
+model DiceGameHistory {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  betAmount   Int      // bet amount in cents
+  winAmount   Int      // win amount in cents
+  multiplier  Float    // win multiplier
+  isWin       Boolean
+  
+  // Dice-specific data
+  rollResult  Int      // the dice roll result (1-100)
+  target      Int      // the target number
+  isOver      Boolean  // true if betting over, false if betting under
+  
+  createdAt   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("dice_game_histories")
+}
+
+// Specific crash game history
+model CrashGameHistory {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  betAmount   Int      // bet amount in cents
+  winAmount   Int      // win amount in cents
+  multiplier  Float    // win multiplier (cash out point)
+  isWin       Boolean
+  
+  // Crash-specific data
+  crashPoint  Float    // the point where the game crashed
+  cashOutAt   Float    // the point where user cashed out
+  
+  createdAt   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("crash_game_histories")
+}
+
+// Admin action logging
+model AdminAction {
+  id          Int      @id @default(autoincrement())
+  adminId     Int
+  action      String   // description of the action performed
+  targetType  String?  // type of target (user, game, setting)
+  targetId    String?  // ID of the target
+  details     String?  // JSON string with additional details
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+  
+  admin       User     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  
+  @@map("admin_actions")
+}
+
+// Chat message history for moderation and persistence
+model ChatMessage {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  username    String   // denormalized for performance
+  message     String
+  room        String   // global, slots, blackjack, roulette, poker, dice, crash
+  isSystem    Boolean  @default(false)
+  isDeleted   Boolean  @default(false)
+  deletedBy   Int?     // admin user ID who deleted the message
+  deletedAt   DateTime?
+  createdAt   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deletedByUser User?  @relation("ChatMessageDeleter", fields: [deletedBy], references: [id])
+  
+  @@index([room, createdAt])
+  @@index([userId, createdAt])
+  @@index([isDeleted, createdAt])
+  @@map("chat_messages")
+}
+
+// Game settings configuration
+model GameSetting {
+  id          Int      @id @default(autoincrement())
+  gameType    GameType
+  settingKey  String
+  settingValue String  // JSON string for complex values
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@unique([gameType, settingKey])
+  @@map("game_settings")
+}
+
+// System analytics and metrics
+model Analytics {
+  id          Int      @id @default(autoincrement())
+  metricType  String   // daily_revenue, active_users, game_volume, etc.
+  metricValue Float
+  metricData  String?  // JSON string for additional data
+  date        DateTime
+  createdAt   DateTime @default(now())
+  
+  @@unique([metricType, date])
+  @@map("analytics")
+}
+
+// Real-time player activity tracking
+model PlayerActivity {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  sessionId   String   // unique session identifier
+  activityType String  // login, logout, game_start, game_end, bet_placed, etc.
+  gameType    GameType?
+  metadata    String?  // JSON string for additional activity data
+  ipAddress   String?
+  userAgent   String?
+  timestamp   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, timestamp])
+  @@index([sessionId])
+  @@index([activityType, timestamp])
+  @@map("player_activities")
+}
+
+// User session tracking for real-time monitoring
+model UserSession {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  sessionId   String   @unique
+  startTime   DateTime @default(now())
+  lastActivity DateTime @default(now())
+  endTime     DateTime?
+  isActive    Boolean  @default(true)
+  ipAddress   String?
+  userAgent   String?
+  country     String?
+  
+  // Session statistics
+  totalBets   Int      @default(0)
+  totalWagered Int     @default(0) // in cents
+  totalWon    Int      @default(0) // in cents
+  gamesPlayed Int      @default(0)
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, isActive])
+  @@index([isActive, lastActivity])
+  @@map("user_sessions")
+}
+
+// Risk analysis and fraud detection
+model RiskEvent {
+  id          Int      @id @default(autoincrement())
+  userId      Int?
+  eventType   RiskEventType
+  severity    RiskSeverity
+  description String
+  metadata    String?  // JSON string with event details
+  isResolved  Boolean  @default(false)
+  resolvedBy  Int?     // admin user ID who resolved
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+  
+  user        User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resolver    User?    @relation("RiskEventResolver", fields: [resolvedBy], references: [id])
+  
+  @@index([eventType, severity])
+  @@index([isResolved, createdAt])
+  @@map("risk_events")
+}
+
+// Financial projections and forecasting
+model FinancialProjection {
+  id          Int      @id @default(autoincrement())
+  projectionType String // daily, weekly, monthly, quarterly
+  targetDate  DateTime
+  projectedRevenue Float
+  projectedCosts Float
+  projectedProfit Float
+  confidence  Float    // confidence level (0-1)
+  methodology String   // description of projection method
+  actualRevenue Float? // actual revenue when available
+  actualCosts Float?   // actual costs when available
+  actualProfit Float?  // actual profit when available
+  createdAt   DateTime @default(now())
+  
+  @@unique([projectionType, targetDate])
+  @@map("financial_projections")
+}
+
+// User behavior patterns for analytics
+model UserBehaviorPattern {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  patternType String   // session_length, betting_pattern, game_preference, etc.
+  patternData String   // JSON string with pattern details
+  confidence  Float    // confidence in pattern (0-1)
+  lastUpdated DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, patternType])
+  @@index([patternType, confidence])
+  @@map("user_behavior_patterns")
+}
+
+// Site-wide settings
+model SiteSetting {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique
+  value       String   // JSON string for complex values
+  description String?
+  category    String   @default("general")
+  isPublic    Boolean  @default(false) // whether setting is visible to non-admins
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("site_settings")
+}
+
+// Enums for type safety
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  GAME_WIN
+  GAME_LOSS
+  BONUS
+  REFUND
+  ADJUSTMENT
+}
+
+enum GameType {
+  SLOTS
+  DICE
+  CRASH
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum RiskEventType {
+  SUSPICIOUS_BETTING_PATTERN
+  RAPID_BALANCE_CHANGES
+  MULTIPLE_FAILED_LOGINS
+  UNUSUAL_IP_ACTIVITY
+  HIGH_VOLUME_TRANSACTIONS
+  POTENTIAL_MONEY_LAUNDERING
+  ACCOUNT_SHARING
+  BOT_ACTIVITY
+  CHARGEBACK_RISK
+  UNDERAGE_GAMBLING
+}
+
+enum RiskSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
